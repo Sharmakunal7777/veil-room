@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Production builds
+dist/
+build/
+*.tsbuildinfo
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# User data and databases
+data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.sql
+*.dump
+
+# Private encryption keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+private-keys/
+secrets/
+
+# Hosting configurations
+.openai/
+.sites/
+.wrangler/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Backups
+backups/
+*.bak
+*.backup
+*.zip
+*.tar.gz
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
