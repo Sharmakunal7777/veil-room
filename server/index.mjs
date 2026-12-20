@@ -1,3 +1,4 @@
+import { hosting, allowed } from './hosting.mjs';
 import {validDevice,validPacket} from './packets.mjs';
 import express from 'express';
 import { WebSocketServer } from 'ws';
@@ -10,6 +11,7 @@ import { phraseError } from '../src/model.mjs';
 import { purgeExpiredContent } from './retention.mjs';
 import { installRecovery, issueRecovery, resetWithRecovery } from './recovery.mjs';
 
+const config = hosting(process.env);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const databasePath = resolve(process.env.DB_PATH || resolve(root, 'data/veil-room.sqlite'));
 mkdirSync(dirname(databasePath), { recursive: true });
@@ -39,25 +41,34 @@ const userFor = req => { const token = cookieToken(req); return token ? one('SEL
 const blocked = (a, b) => !!one('SELECT 1 FROM blocks WHERE (owner=? AND target=?) OR (owner=? AND target=?)', [a,b,b,a]);
 const accepted = (room,a,b) => !!one("SELECT 1 FROM requests WHERE room_id=? AND status='accepted' AND ((sender=? AND target=?) OR (sender=? AND target=?))", [room,a,b,b,a]);
 const app = express(); app.disable('x-powered-by');
+app.use((req,res,next) => {
+  const write = !['GET','HEAD'].includes(req.method);
+  if (!allowed(config,req,write && config.hosted)) return fail(res,403,'Origin rejected.');
+  if (config.hosted) {
+    res.setHeader('Strict-Transport-Security','max-age=86400');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://" + config.authority + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    if (write && !req.is('application/json')) return fail(res,415,'JSON required.');
+  }
+  req.clientAddress = (config.hosted && req.headers['x-real-ip']) || req.socket.remoteAddress;
+  next();
+});
 app.use(express.json({ limit: '32kb' }));
 app.use((req,res,next) => { res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('Referrer-Policy','no-referrer'); if (req.path.startsWith('/api')) res.setHeader('Cache-Control','no-store'); next(); });
-// Same-origin browser writes only. Loopback binding is intentional for this local prototype.
-app.use('/api', (req,res,next) => { if (!['GET','HEAD'].includes(req.method) && req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return fail(res,403,'Origin rejected.'); next(); });
 const buckets = new Map();
 function rate(key, limit, window = 60000) { const now = Date.now(); const b = buckets.get(key); if (!b || b.until < now) { buckets.set(key, { n: 1, until: now + window }); return true; } return ++b.n <= limit; }
 setInterval(() => { for (const [k,v] of buckets) if (v.until < Date.now()) buckets.delete(k); purgeExpiredContent(db); save(); },60000).unref();
-app.get('/api/health', (_,res) => res.json({ mode:'local-prototype', database:'sqlite', encryption:'client-envelope-v1' }));
-function establish(res,id) { const token=randomBytes(32).toString('hex'); db.run('INSERT INTO sessions VALUES(?,?,?)',[hash(token),id,Date.now()+86400000]); save(); res.setHeader('Set-Cookie',`veil_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400`); res.json({ authenticated:true }); }
+app.get('/api/health', (_,res) => res.json({ mode:config.hosted?'hosted-prototype':'local-prototype', database:'sqlite', encryption:'client-envelope-v1' }));
+function establish(res,id) { const token=randomBytes(32).toString('hex'); db.run('INSERT INTO sessions VALUES(?,?,?)',[hash(token),id,Date.now()+86400000]); save(); res.setHeader('Set-Cookie',`veil_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${config.cookie}`); res.json({ authenticated:true }); }
 for (const action of ['signup','login']) app.post(`/api/${action}`,(req,res) => {
-  if (!rate('auth:'+req.socket.remoteAddress,20)) return fail(res,429,'Too many account attempts. Wait one minute.');
+  if (!rate('auth:'+req.clientAddress,20)) return fail(res,429,'Too many account attempts. Wait one minute.');
   const { username, password } = req.body;
   if (typeof username !== 'string' || !/^[a-zA-Z0-9_]{3,24}$/.test(username) || typeof password !== 'string' || password.length < 12 || password.length > 128) return fail(res,400,'Use a 3–24 character username (letters, digits, underscore) and a 12–128 character test password.');
   const normalized=username.toLowerCase(); const user=one('SELECT * FROM users WHERE username=?',[normalized]);
   if (action==='signup') { if(user) return fail(res,409,'That username is unavailable.'); const id=randomUUID(), salt=randomBytes(16).toString('hex'); db.run('INSERT INTO users VALUES(?,?,?,?)',[id,normalized,salt,scryptSync(password,salt,64).toString('hex')]); return establish(res,id); }
   const candidate=scryptSync(password,user?.salt || 'dummy-salt',64); if(!user || !timingSafeEqual(candidate,Buffer.from(user.hash,'hex'))) return fail(res,401,'Username or password is incorrect.'); establish(res,user.id);
 });
-app.post('/api/recover',(req,res)=>{if(!rate('recover:'+req.socket.remoteAddress,5))return fail(res,429,'Too many recovery attempts. Wait one minute.');if(!resetWithRecovery(db,req.body.username,req.body.code,req.body.password))return fail(res,400,'Recovery failed. Check your username, code, and new password length.');save();res.json({ok:true});});
-app.post('/api/logout',(req,res) => { const token=cookieToken(req); if(token) db.run('DELETE FROM sessions WHERE token=?',[hash(token)]); save(); res.setHeader('Set-Cookie','veil_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ok:true}); });
+app.post('/api/recover',(req,res)=>{if(!rate('recover:'+req.clientAddress,5))return fail(res,429,'Too many recovery attempts. Wait one minute.');if(!resetWithRecovery(db,req.body.username,req.body.code,req.body.password))return fail(res,400,'Recovery failed. Check your username, code, and new password length.');save();res.json({ok:true});});
+app.post('/api/logout',(req,res) => { const token=cookieToken(req); if(token) db.run('DELETE FROM sessions WHERE token=?',[hash(token)]); save(); res.setHeader('Set-Cookie','veil_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+config.cookie); res.json({ok:true}); });
 app.use('/api',(req,res,next) => { const user=userFor(req); if(!user) return fail(res,401,'Sign in to continue.'); req.user=user.id; next(); });
 app.get('/api/me',(req,res)=>res.json({authenticated:true}));
 app.post('/api/recovery-code',(req,res)=>{if(!rate('recovery-code:'+req.user,5))return fail(res,429,'Too many attempts. Wait one minute.');const code=issueRecovery(db,req.user,req.body.password);if(!code)return fail(res,403,'Current password is incorrect.');save();res.json({code});});
@@ -101,15 +112,15 @@ app.post('/api/rooms/:id/messages',(req,res)=>{ const {body,peer,replyId,id}=req
 app.post('/api/rooms/:id/requests',(req,res)=>{ const peer=peerId(req.params.id,req.body.guest); if(!peer||peer===req.user||blocked(req.user,peer))return fail(res,403,'Request unavailable.'); if(!rate('request:'+req.user,5))return fail(res,429,'Too many requests. Wait one minute.'); if(one('SELECT 1 FROM requests WHERE room_id=? AND ((sender=? AND target=?) OR (sender=? AND target=?))',[req.params.id,req.user,peer,peer,req.user]))return fail(res,409,'A request already exists.');db.run('INSERT INTO requests VALUES(?,?,?,?)',[req.params.id,req.user,peer,'pending']);save();broadcast(req.params.id);res.json({ok:true});});
 app.post('/api/rooms/:id/requests/decision',(req,res)=>{const peer=peerId(req.params.id,req.body.guest);if(!peer||blocked(req.user,peer)||!['accepted','declined'].includes(req.body.status))return fail(res,400,'Invalid request decision.');const q=one("SELECT 1 FROM requests WHERE room_id=? AND sender=? AND target=? AND status='pending'",[req.params.id,peer,req.user]);if(!q)return fail(res,403,'Only the recipient can decide a pending request.');db.run('UPDATE requests SET status=? WHERE room_id=? AND sender=? AND target=?',[req.body.status,req.params.id,peer,req.user]);save();broadcast(req.params.id);res.json({ok:true});});
 app.post('/api/rooms/:id/block',(req,res)=>{const peer=peerId(req.params.id,req.body.guest);if(!peer||peer===req.user)return fail(res,400,'Guest unavailable.');if(req.body.unblock)db.run('DELETE FROM blocks WHERE owner=? AND target=?',[req.user,peer]);else{db.run('INSERT OR IGNORE INTO blocks VALUES(?,?)',[req.user,peer]);db.run('DELETE FROM requests WHERE (sender=? AND target=?) OR (sender=? AND target=?)',[req.user,peer,peer,req.user]);}save();broadcast(req.params.id);res.json({ok:true});});
-app.post('/api/rooms/:id/reports',(req,res)=>{const m=one('SELECT * FROM messages WHERE id=? AND room_id=?',[req.body.messageId,req.params.id]);if(!m||m.sender===req.user||(m.recipient&&m.recipient!==req.user))return fail(res,403,'Message unavailable for reporting.');if(typeof req.body.reason!=='string'||req.body.reason.length<3||req.body.reason.length>500)return fail(res,400,'Use a reason between 3 and 500 characters.');if(!rate('report:'+req.user,5))return fail(res,429,'Too many reports. Wait one minute.');db.run('INSERT INTO reports VALUES(?,?,?,?,?)',[randomUUID(),req.user,m.id,req.body.reason,Date.now()]);save();res.json({ok:true,note:'Saved to this local database only. No moderation service is connected.'});});
+app.post('/api/rooms/:id/reports',(req,res)=>{const m=one('SELECT * FROM messages WHERE id=? AND room_id=?',[req.body.messageId,req.params.id]);if(!m||m.sender===req.user||(m.recipient&&m.recipient!==req.user))return fail(res,403,'Message unavailable for reporting.');if(typeof req.body.reason!=='string'||req.body.reason.length<3||req.body.reason.length>500)return fail(res,400,'Use a reason between 3 and 500 characters.');if(!rate('report:'+req.user,5))return fail(res,429,'Too many reports. Wait one minute.');db.run('INSERT INTO reports VALUES(?,?,?,?,?)',[randomUUID(),req.user,m.id,req.body.reason,Date.now()]);save();res.json({ok:true,note:'Saved to the server database. No moderation service is connected.'});});
 app.post('/api/rooms/:id/leave',(req,res)=>{db.run('UPDATE members SET active=0 WHERE room_id=? AND user_id=?',[req.params.id,req.user]);save();broadcast(req.params.id);res.json({ok:true});});
 app.use('/api',(_,res)=>fail(res,404,'Endpoint not found.'));
 app.use(express.static(resolve(root,'dist')));
 app.get('*',(_,res)=>res.sendFile(resolve(root,'dist/index.html')));
 app.use((err,req,res,next)=>{ if(res.headersSent)return next(err); fail(res,err.status===400?400:500,err.status===400?'Invalid request body.':'Server error. Retry your request.'); });
-const server=app.listen(Number(process.env.PORT||3001),'127.0.0.1',()=>console.log(`Veil Room local server: http://127.0.0.1:${process.env.PORT||3001}`));
+const server=app.listen(Number(process.env.PORT||3001),config.host,()=>console.log(config.hosted ? 'Veil Room hosted server: '+config.origin : 'Veil Room local server: http://127.0.0.1:'+(process.env.PORT||3001)));
 const wss=new WebSocketServer({noServer:true,maxPayload:1024});
-server.on('upgrade',(req,socket,head)=>{let url;try{url=new URL(req.url,'http://localhost');}catch{socket.destroy();return;} const user=userFor(req), id=url.searchParams.get('room'); const origin=req.headers.origin; if(url.pathname!=='/live'||!user||!origin||origin!==`http://${req.headers.host}`||!one('SELECT 1 FROM rooms JOIN members ON rooms.id=members.room_id WHERE rooms.id=? AND members.user_id=? AND members.active=1 AND rooms.expires>?',[id,user.id,Date.now()])){socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');socket.destroy();return;}wss.handleUpgrade(req,socket,head,ws=>{ws.room=id;ws.req=req;wss.emit('connection',ws,req);});});
+server.on('upgrade',(req,socket,head)=>{let url;try{url=new URL(req.url,'http://localhost');}catch{socket.destroy();return;} const user=userFor(req), id=url.searchParams.get('room'); if(url.pathname!=='/live'||!user||!allowed(config,req,true)||!one('SELECT 1 FROM rooms JOIN members ON rooms.id=members.room_id WHERE rooms.id=? AND members.user_id=? AND members.active=1 AND rooms.expires>?',[id,user.id,Date.now()])){socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');socket.destroy();return;}wss.handleUpgrade(req,socket,head,ws=>{ws.room=id;ws.req=req;wss.emit('connection',ws,req);});});
 function broadcast(room){for(const ws of wss.clients)if(ws.room===room&&ws.readyState===1){const user=userFor(ws.req);if(!user||!one('SELECT 1 FROM rooms JOIN members ON rooms.id=members.room_id WHERE rooms.id=? AND members.user_id=? AND members.active=1 AND rooms.expires>?',[room,user.id,Date.now()]))ws.close();else ws.send(JSON.stringify({type:'refresh'}));}}
 // Notifications contain no message bodies; every refresh rechecks authorization.
 setInterval(()=>{for(const room of new Set([...wss.clients].map(ws=>ws.room)))broadcast(room);},15000).unref();

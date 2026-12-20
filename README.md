@@ -46,7 +46,7 @@ The server sees room phrases at entry, public keys, membership, timestamps, repl
 
 Use only fictional/non-sensitive test content. This is a working local prototype, **not a secure production messenger**. There are no phone/email fields, public profiles, room discovery, recommendations, people search, or admission approval. Room phrases never appear in navigation URLs. A person who knows an active phrase can enter, up to the 20-member room cap.
 
-The hosted Sites version, if published, runs the **fictional demo only**. Its local-full-stack button provides setup instructions; it does not collect credentials or substitute Sites identity for Veil Room accounts.
+For a live classroom demonstration, use the [free deployment guide](docs/DEPLOY.md). Static previews provide only the fictional demo.
 
 ## Demonstrate the real backend
 
@@ -93,25 +93,20 @@ This small single-process implementation uses SQL.js (SQLite compiled to WebAsse
 
 ## Limits and next milestones
 
-- Loopback-only server; not configured for public internet use or remote phones. Mobile CSS is included, but use a responsive browser viewport for local mobile demonstrations.
+- Local mode binds to loopback. Hosted mode requires a trusted HTTPS proxy and a configured PUBLIC_ORIGIN.
 - No multi-device key transfer, forward secrecy, account deletion UI, moderation operations, attachments, voice/video, or push notifications.
 - New members receive only messages addressed to them. Legacy plaintext remains hidden and expires under the original retention policy.
 - Expiry denies API reads/writes immediately. Expired message content, associated reports, and requests are deleted from SQLite on startup and within one minute while running. Room/membership metadata remains; this is not secure disk erasure or backup deletion.
 - Only the latest 200 messages are returned per conversation; pagination is not implemented.
 - Rate limits are per-process and reset on restart. Scrypt and whole-database exports are synchronous; this is not a hardened high-load service.
 - No claim of perfect anonymity: the local server can correlate accounts, room membership, and message metadata.
-- TLS, Secure cookies, deployment authorization review, persistent rate limits, monitoring, backups, and operational abuse handling are required before hosting the backend.
+- Hosted mode uses Secure cookies behind HTTPS. Persistent abuse controls, independent review, monitoring and recovery testing are still needed before production use.
 
 See [architecture](docs/ARCHITECTURE.md), [validation](docs/VALIDATION.md), and [academic roadmap](docs/ACADEMIC_ROADMAP.md).
 
 ## GitHub and free hosting
 
-The source is portable; the project does not depend on Sites. No push to your own GitHub repository is claimed. To finish that step, connect your GitHub account and specify the repository owner/name (or provide an authorized empty repository URL). Never paste a token into chat or commit it.
-
-If a Sites source remote exists, it is a separate preview service, not your GitHub repository. Preserve or rename that remote before adding your GitHub remote. The `.openai/hosting.json` file is optional Sites metadata and can be removed in your own independent copy.
-
-The complete local path has no hosted quota or paid-service dependency; capacity is limited by your machine. Future Cloudflare/Supabase deployment is a separate adapter project. It is not configured here, and this Node/SQLite server cannot be uploaded unchanged as a Cloudflare Worker. Provider free tiers have changing storage, requests, connections, and egress limits. Recheck them before opting in; this build enables no billing, paid upgrades, or trial-only dependency. No unlimited-free-scale promise is made.
-
+See [Deploy from GitHub main](docs/DEPLOY.md). The free setup runs one Node site with persistent SQLite. A push alone does not update the running site.
 
 ## Recovery codes
 

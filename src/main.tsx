@@ -3,9 +3,40 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import LiveApp from './LiveApp';
 import './style.css';
+
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
 function Root() {
-  const [mode,setMode] = React.useState<'demo'|'local'>('demo');
-  const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
-  return <><div className="mode-switch"><span>VEIL ROOM LAB</span><button aria-pressed={mode==='demo'} onClick={()=>setMode('demo')}>Fictional demo</button><button aria-pressed={mode==='local'} onClick={()=>setMode('local')}>Local full stack</button></div>{mode==='demo'?<App/>:local?<LiveApp/>:<div className="local-entry"><h1>Run the full stack locally.</h1><p>This hosted preview contains only fictional demo interactions. The portable project includes the React frontend, Node API, SQLite database, and live WebSocket transport.</p><p>Open the project folder in VS Code, run <code>npm install</code>, then <code>npm run dev</code>. Open the local URL printed in the terminal and choose “Local full stack”.</p><button className="primary" onClick={()=>setMode('demo')}>Back to the fictional demo</button></div>}</>;
+  const [live, setLive] = React.useState(!local);
+  const [status, setStatus] = React.useState<'checking'|'ready'|'offline'>(local ? 'ready' : 'checking');
+  React.useEffect(() => {
+    if (local || status !== 'checking') return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    fetch('/api/health', { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok || !window.isSecureContext || (await response.json()).mode !== 'hosted-prototype')
+          throw Error();
+        setStatus('ready');
+      })
+      .catch(() => { if (active) setStatus('offline'); })
+      .finally(() => clearTimeout(timer));
+    let active = true;
+    return () => { active = false; clearTimeout(timer); controller.abort(); };
+  }, [status]);
+  return <>
+    <div className="mode-switch"><span>VEIL ROOM LAB</span>
+      <button aria-pressed={!live} onClick={() => setLive(false)}>Fictional demo</button>
+      <button aria-pressed={live} onClick={() => setLive(true)}>{local ? 'Local full stack' : 'Live chat'}</button>
+    </div>
+    {!live ? <App/> : status === 'ready' ? <LiveApp/> :
+      <div className="local-entry" role="status">
+        {status === 'checking' ? <h1>Connecting to Veil Room…</h1> : <>
+          <h1>Live chat is unavailable.</h1>
+          <p>Check your connection or try the fictional demo. Live chat needs the HTTPS server.</p>
+          <button className="primary" onClick={() => setStatus('checking')}>Try again</button>
+        </>}
+      </div>}
+  </>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><Root /></React.StrictMode>);
