@@ -55,7 +55,21 @@ export default function LiveApp(){
  },[roomId,view,peer]);
  useEffect(()=>{api('/me').then(()=>{setAuth(true);list().catch(()=>{});}).catch(()=>{});},[list]);
  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[]);
- useEffect(()=>{if(!auth||!roomId)return;void refresh();let disposed=false;let socket:WebSocket;let retry:ReturnType<typeof setTimeout>;const connect=()=>{setConnection('Connecting');socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/live?room=${encodeURIComponent(roomId)}`);socket.onopen=()=>{setConnection('Live connection');void refresh();};socket.onmessage=()=>refresh();socket.onclose=()=>{if(!disposed){setConnection('Reconnecting…');retry=setTimeout(connect,3000);}};socket.onerror=()=>socket.close();};connect();return()=>{disposed=true;generation.current++;clearTimeout(retry);socket?.close();};},[auth,roomId,refresh]);
+ useEffect(()=>{if(!auth||!roomId)return;
+   if(location.hostname.endsWith('.vercel.app')){
+     let stopped=false, pending=false;
+     setConnection('Auto-refresh · 5s');
+     const update=async()=>{
+       if(stopped||pending||document.hidden)return;
+       pending=true;
+       try {await refresh()} finally {pending=false}
+     };
+     void update();
+     const interval=setInterval(update,5000);
+     document.addEventListener('visibilitychange',update);
+     return ()=>{stopped=true;generation.current++;clearInterval(interval);document.removeEventListener('visibilitychange',update)};
+   }
+   void refresh();let disposed=false;let socket:WebSocket;let retry:ReturnType<typeof setTimeout>;const connect=()=>{setConnection('Connecting');socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/live?room=${encodeURIComponent(roomId)}`);socket.onopen=()=>{setConnection('Live connection');void refresh();};socket.onmessage=()=>refresh();socket.onclose=()=>{if(!disposed){setConnection('Reconnecting…');retry=setTimeout(connect,3000);}};socket.onerror=()=>socket.close();};connect();return()=>{disposed=true;generation.current++;clearTimeout(retry);socket?.close();};},[auth,roomId,refresh]);
  useEffect(()=>{bottom.current?.scrollIntoView({block:'nearest'});},[room?.messages.length,privateMessages.length]);
  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
  async function login(e:FormEvent){e.preventDefault();await run(async()=>{await api(signup?'/signup':'/login',{username,password});setPassword('');setUsername('');setAuth(true);await list();});}

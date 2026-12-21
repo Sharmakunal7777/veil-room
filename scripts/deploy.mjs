@@ -23,7 +23,7 @@ try {
     run(process.execPath,process.env.npm_execpath,...task.split(' '));
   const bundle = join(temp, 'release.tar.gz');
   const files = ['package.json','package-lock.json','src/model.mjs','src/envelope.mjs',
-    'server/index.mjs','server/hosting.mjs','server/packets.mjs','server/recovery.mjs','server/retention.mjs','dist/index.html',
+    'server/index.mjs','server/chat.mjs','server/hosting.mjs','server/packets.mjs','server/recovery.mjs','server/retention.mjs','dist/index.html',
     ...readdirSync('dist/assets').filter(f=>/^[\w.-]+\.(js|css)$/.test(f)).map(f=>'dist/assets/'+f)];
   run('tar','-czf',bundle,...files);
   run('tar','-tzf',bundle);

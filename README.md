@@ -2,6 +2,12 @@
 
 A VS Code-runnable final-year project prototype: React + TypeScript frontend, Node/Express API, SQLite persistence, and WebSocket updates. No purchase, paid API, extension, external database account, or hosting subscription is needed to run it locally.
 
+## Vercel classroom edition
+
+The hosted edition runs the same chat routes with an independent SQLite database stored in private Vercel Blob storage. Browser keys stay in IndexedDB. Use fictional accounts and non-sensitive test content only. Room state refreshes every five seconds while visible. Concurrent writes may require retrying a change. The local edition uses WebSockets.
+
+The production project needs a private Blob store linked with the default token. The function reads the database for each operation and saves compressed snapshots after changes, with a size cap of 8 MB. Expired rooms become inaccessible immediately. Expired content is removed from the persisted snapshot on subsequent writes. This prototype is intended for small demonstrations within Hobby quotas. It has no staffed moderation or independent security audit.
+
 ## Start in VS Code
 
 1. Install Node.js 22 or newer and VS Code if you do not already have them. This project was checked with Node 22.14.0.

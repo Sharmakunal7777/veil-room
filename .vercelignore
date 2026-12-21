@@ -1,0 +1,14 @@
+node_modules
+data
+.env*
+*.sqlite*
+*.db*
+*.log
+.vscode
+dist
+*.tsbuildinfo
+tests
+docs
+private-keys
+secrets
+
